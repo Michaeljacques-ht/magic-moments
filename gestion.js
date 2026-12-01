@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 
 export const HANDLED = Symbol('handled');
 
-export const INCOME_CATEGORIES = ['Ventes de surprises', 'Ventes boutique', 'Décoration événementielle', 'Locations de matériel', 'Acomptes clients', 'Autres recettes'];
+export const INCOME_CATEGORIES = ['Ventes de surprises', 'Ventes boutique', 'Décoration événementielle', 'Organisation d’événements', 'Locations de matériel', 'Acomptes clients', 'Autres recettes'];
 export const EXPENSE_CATEGORIES = ['Achats de fournitures', 'Achats de marchandises', 'Achat de matériel', 'Pâtisserie et fleurs', 'Salaires et primes', 'Transport et livraison', 'Carburant et électricité', 'Loyer', 'Communication et internet', 'Marketing et publicité', 'Location d’équipement', 'Entretien et réparations', 'Frais bancaires et de paiement', 'Taxes et impôts', 'Remboursements clients', 'Autres dépenses'];
 const CONTRACTS = ['CDI', 'CDD', 'Temps partiel', 'Stage', 'Journalier', 'Prestataire'];
 const JOB_TYPES = ['Temps plein', 'Temps partiel', 'Contrat', 'Stage', 'Journalier'];
@@ -44,7 +44,7 @@ const titleOf = (kind, x) => kind === 'order' ? `${x.package_name} — ${x.recip
 export function recordPayment(db, kind, x, amount, account, part, id, now) {
   if (!(amount > 0)) return;
   const base = baseRef(kind, x), n = incomesOf(db, base).length;
-  db.entries.push({ id: id(), date: now().slice(0, 10), type: 'income', category: kind === 'order' ? (x.shop ? 'Ventes boutique' : x.decor ? 'Décoration événementielle' : 'Ventes de surprises') : 'Locations de matériel', amount, account: account || 'caisse',
+  db.entries.push({ id: id(), date: now().slice(0, 10), type: 'income', category: kind === 'order' ? (x.shop ? 'Ventes boutique' : x.decor ? 'Décoration événementielle' : x.planner ? 'Organisation d’événements' : 'Ventes de surprises') : 'Locations de matériel', amount, account: account || 'caisse',
     label: (part === 'deposit' ? 'Acompte — ' : part === 'balance' ? 'Solde — ' : '') + titleOf(kind, x), ref: n ? base + ':' + (n + 1) : base, auto: true, created_at: now() });
 }
 // Marquage « payé » par l'administrateur : on n'enregistre que ce qui n'a pas encore été compté.

@@ -21,6 +21,7 @@
       <a href="#accueil">Accueil</a>
       <a href="#express" class="nav-express">⚡ Cadeau express</a>
       <a href="#boutique">Boutique</a>
+      <a href="#planificateur">Planifier</a>
       <a href="#decoration">Décoration</a>
       <a href="#catalogue">Nos surprises</a>
       <a href="#location">Location</a>
@@ -48,6 +49,7 @@
       <a href="#accueil"><i>🏠</i>Accueil</a>
       <a href="#express"><i>⚡</i>Cadeau express (aujourd’hui)</a>
       <a href="#boutique"><i>🛍️</i>Boutique de cadeaux</a>
+      <a href="#planificateur"><i>🗓️</i>Planifier un événement</a>
       <a href="#decoration"><i>🎈</i>Décoration événement</a>
       <a href="#catalogue"><i>🎁</i>Nos surprises</a>
       <a href="#location"><i>🪑</i>Location</a>
@@ -82,6 +84,10 @@
   <div class="hero-art"><div class="slideshow" id="slideshow" data-dyn><div class="slides" id="slides"><figure class="slide active"><img src="/logo.png" alt="Magic Moments" width="840" height="560"></figure></div><div class="slide-dots" id="slideDots"></div></div></div>
 </section>
 
+<section id="planBand" class="section wrap plan-band-wrap hidden">
+  <a class="plan-band" href="#planificateur"><span class="pb-ico">🗓️</span><div><div class="eyebrow dark">NOUVEAU · PLANIFICATEUR D’ÉVÉNEMENTS</div><h2>Organisez votre événement de l’idée au jour J</h2><p>Mariage, anniversaire, baptême, fête d’entreprise… Choisissez le lieu, le repas, la décoration, la musique et tout le reste : votre budget se calcule à chaque choix.</p></div><em>Planifier mon événement →</em></a>
+</section>
+
 <section id="diaspora" class="section wrap hidden">
   <div class="diaspora">
     <div><div class="eyebrow">VOUS VIVEZ À L’ÉTRANGER ?</div><h2>Surprenez vos proches en Haïti, où que vous soyez</h2><p>Depuis Miami, Montréal, Boston ou Paris : vous commandez, nous préparons et livrons, vous vivez le moment avec eux.</p>
@@ -101,8 +107,12 @@
   <div class="shop-tools"><input id="shopSearch" type="search" placeholder="Rechercher un cadeau" maxlength="80"><div id="shopCats" class="chips" data-dyn></div></div>
   <div id="shopGrid" class="shop-grid" data-dyn></div>
 </section>
+<section id="planificateur" class="section wrap hidden">
+  <div class="section-top"><div><div class="eyebrow dark">🗓️ PLANIFICATEUR D’ÉVÉNEMENTS</div><h2>Votre événement, de l’idée à la réalisation</h2><p>Décrivez votre projet, choisissez chaque élément et suivez votre budget en direct. Notre équipe vous envoie ensuite le devis final et s’occupe de tout.</p></div></div>
+  <div id="plApp" data-dyn></div>
+</section>
 <section id="decoration" class="section wrap hidden">
-  <div class="section-top"><div><div class="eyebrow dark">🎈 DÉCORATION ÉVÉNEMENT</div><h2>Une décoration à la hauteur de votre événement</h2><p>Anniversaire, mariage, baby shower, baptême, graduation, fête d’entreprise… Notre équipe imagine, installe et démonte votre décoration, partout en Haïti.</p></div><button type="button" class="btn btn-purple decor-ask" data-id="">✨ Demander un devis sur mesure</button></div>
+  <div class="section-top"><div><div class="eyebrow dark">🎈 DÉCORATION ÉVÉNEMENT</div><h2>Une décoration à la hauteur de votre événement</h2><p>Anniversaire, mariage, baby shower, baptême, graduation, fête d’entreprise… Notre équipe imagine, installe et démonte votre décoration, partout en Haïti.</p></div><div class="top-actions"><a class="btn btn-outline-dark" href="#planificateur">🗓️ Planifier tout l’événement</a><button type="button" class="btn btn-purple decor-ask" data-id="">✨ Demander un devis sur mesure</button></div></div>
   <div id="decorTypes" class="chips" data-dyn></div>
   <div id="decorGrid" class="decor-grid" data-dyn></div>
   <div class="decor-steps"><div><b>1</b><span>Vous décrivez votre événement et choisissez une formule ou des options.</span></div><div><b>2</b><span>Nous vous envoyons le devis final et les idées de décoration.</span></div><div><b>3</b><span>Vous réservez avec un acompte ; nous installons le jour J.</span></div></div>

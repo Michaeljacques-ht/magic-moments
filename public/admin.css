@@ -199,3 +199,4 @@ code{background:#f3eef7;border-radius:5px;padding:1px 5px;font-size:12px}
 .pill.shop{background:#e9f7ef;color:#17663a;font-weight:800}
 tr.dim td{opacity:.55}
 .row-actions .btn.sm{padding:5px 9px}
+.pl-acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.pl-acts .btn{padding:7px 12px}

@@ -59,7 +59,7 @@ function setLang(l) {
   const keep = customLines();
   lang = l; try { localStorage.setItem('mm_lang', l); } catch {}
   translateStatic();
-  renderCategories(); renderCatalog(); renderElements(keep); setBuildMode(state.buildMode); renderEquipment(); renderGallery(); renderContact(); renderTestimonials(); renderExpress(); renderShop(); renderCart(); renderAddons(); renderDecor(); renderFaq();
+  renderCategories(); renderCatalog(); renderElements(keep); setBuildMode(state.buildMode); renderEquipment(); renderGallery(); renderContact(); renderTestimonials(); renderExpress(); renderShop(); renderCart(); renderAddons(); renderDecor(); renderFaq(); if (state.planner) renderPlanner();
   setMode(state.mode); goStep(state.step); renderAuth(); refreshOrders(); renderTicker(); if (state.jobs && !$('#careersModal').classList.contains('hidden')) renderJobs(); if (state.pay) renderPay();
 }
 $('#langToggle').onclick = () => setLang(lang === 'ht' ? 'fr' : 'ht');
@@ -657,7 +657,7 @@ function goAccount() { if (state.user?.role === 'admin') { location.href = '/adm
 document.addEventListener('click', e => { const a = e.target.closest('[data-account]'); if (!a) return; e.preventDefault(); openDrawer(false); goAccount(); });
 /* ---------- Navigation par pages ----------
    Chaque entrée du menu affiche uniquement sa page (pas tout le site qui défile). */
-const PAGES = { accueil: ['accueil', 'express', 'diaspora', 'avis'], faq: ['contact'], express: ['express'], boutique: ['boutique'], decoration: ['decoration'], catalogue: ['catalogue'], commander: ['commander'], location: ['location'], gallery: ['gallery'], avis: ['avis'], contact: ['contact'], espace: ['espace'], live: ['espace'] };
+const PAGES = { accueil: ['accueil', 'planBand', 'express', 'diaspora', 'avis'], planificateur: ['planificateur'], faq: ['contact'], express: ['express'], boutique: ['boutique'], decoration: ['decoration'], catalogue: ['catalogue'], commander: ['commander'], location: ['location'], gallery: ['gallery'], avis: ['avis'], contact: ['contact'], espace: ['espace'], live: ['espace'] };
 const PAGE_SECTIONS = [...new Set(Object.values(PAGES).flat())];
 function showPage(id, anchor) {
   if (!PAGES[id]) id = 'accueil';
@@ -1003,9 +1003,198 @@ async function init() {
     Object.assign(state, { packages, equipment, elements, gallery, settings, testimonials, announcements, music }); $('#musicPick').classList.toggle('hidden', !music.length); depositText('#orderDeposit', orderTotal()); depositText('#rentalDeposit', null); renderTicker(); await loadCategories();
     renderElements(); renderCategories(); renderCatalog(); setBuildMode('custom'); renderEquipment(); renderGallery(); renderContact(); cardDefaults(); setMode('login'); goStep(1);
     try { state.user = (await api('/api/me')).user; } catch {}
-    renderAuth(); refreshOrders(); loadExpress(); setInterval(loadExpress, 300000); loadShop(); loadDecor(); checkHashLinks(); focusShared();
+    renderAuth(); refreshOrders(); loadExpress(); setInterval(loadExpress, 300000); loadShop(); loadDecor(); loadPlanner(); checkHashLinks(); focusShared();
     if (!getCookie('mm_consent')) showCookieBanner(true); else recordVisit();
     if (!state.pay) { try { const p = JSON.parse(sessionStorage.getItem('mm_pay') || 'null'); if (p) openPay(p.id, p.token, p.kind || 'order'); } catch {} }
   } catch (err) { toast(t('Impossible de charger les données : ') + t(err.message)); }
 }
 init();
+
+/* ---------- Planificateur d'événements (V28) ----------
+   4 étapes : l'idée → le lieu → les prestations → budget, indispensables et rétroplanning.
+   Chaque choix recalcule le budget (forfait, par invité, par heure, par table, à l'unité, %).
+   Le plan est gardé sur l'appareil pour y revenir plus tard. */
+const PLAN_KEY = 'mm_plan';
+const UNIT_LABEL = { guest: '/ invité', hour: '/ heure', table: '/ table', unit: '/ unité' };
+state.plan = (() => { try { return JSON.parse(localStorage.getItem(PLAN_KEY)) || null; } catch { return null; } })() || { step: 1, idea: { time: '16:00', hours: 5, guests: 50 }, sel: {}, open: '' };
+const savePlan = () => { try { localStorage.setItem(PLAN_KEY, JSON.stringify(state.plan)); } catch {} };
+const plSecs = () => state.planner?.sections || [];
+const plItem = id => { for (const s of plSecs()) { const x = s.items.find(i => i.id === id); if (x) return { s, x }; } return null; };
+const plCtx = () => { const g = Math.max(1, Number(state.plan.idea.guests) || 1), h = Math.max(1, Number(state.plan.idea.hours) || 1); return { guests: g, hours: h, days: Math.max(1, Math.ceil(h / 24)), tables: Math.ceil(g / (state.planner?.settings?.table_size || 8)) }; };
+const plSuggest = (x, c = plCtx()) => x.unit === 'unit' ? Math.max(1, x.per_guests ? Math.ceil(c.guests / x.per_guests) : 1) : 1;
+function plAmount(x, q, c = plCtx()) {
+  if (x.unit === 'guest') return x.price * c.guests; if (x.unit === 'hour') return x.price * c.hours; if (x.unit === 'table') return x.price * c.tables;
+  if (x.unit === 'unit') return x.price * q * (String(x.id).startsWith('eq:') ? c.days : 1); return x.price;
+}
+function plTotals() {
+  const c = plCtx(), lines = [];
+  for (const [id, v] of Object.entries(state.plan.sel)) { const f = plItem(id); if (f) lines.push({ ...f, q: v.q || 1 }); }
+  const flat = lines.filter(l => l.x.unit !== 'pct'), base = flat.reduce((a, l) => a + (l.amount = plAmount(l.x, l.q, c)), 0);
+  for (const l of lines) if (l.x.unit === 'pct') l.amount = Math.round(base * l.x.price / 100);
+  const total = lines.reduce((a, l) => a + l.amount, 0), bySec = {};
+  for (const l of lines) bySec[l.s.id] = (bySec[l.s.id] || 0) + l.amount;
+  const rp = state.planner?.settings?.reserve_pct || 0;
+  return { c, lines, total, bySec, reserve: Math.round(total * rp / 100), rp };
+}
+// Prix affiché d'un élément : « 1 500 HTG / invité » et le montant pour cet événement.
+function plPriceText(x, q) {
+  if (x.unit === 'pct') return t('{p} % du budget', { p: x.price });
+  if (x.price === 0) return t('Inclus');
+  const base = money(x.price) + (UNIT_LABEL[x.unit] ? ' ' + t(UNIT_LABEL[x.unit]) : '') + (String(x.id).startsWith('eq:') ? ' ' + t('/ jour') : '');
+  return x.unit === 'fixed' ? base : `${base} → <b>${money(plAmount(x, q || plSuggest(x)))}</b>`;
+}
+async function loadPlanner() { try { state.planner = await api('/api/planner'); } catch { state.planner = null; } renderPlanner(); }
+function renderPlanner() {
+  const P = state.planner, on = !!(P?.settings?.enabled && P.sections.length);
+  for (const id of ['planificateur', 'planBand']) $('#' + id).classList.toggle('hidden', !on);
+  $$('a[href="#planificateur"]').forEach(a => a.classList.toggle('hidden', !on)); if (!on) return;
+  for (const id of Object.keys(state.plan.sel)) if (!plItem(id)) delete state.plan.sel[id];
+  const st = state.plan.step, steps = ['L’idée', 'Le lieu', 'Les prestations', 'Budget et planning'];
+  $('#plApp').innerHTML = `<ol class="pl-steps">${steps.map((s, i) => `<li class="${i + 1 === st ? 'on' : i + 1 < st ? 'done' : ''}"><button type="button" data-plstep="${i + 1}"><b>${i + 1 < st ? '✓' : i + 1}</b><span>${t(s)}</span></button></li>`).join('')}</ol>
+    <div class="pl-layout"><div class="pl-main">${[plIdeaHTML, plVenueHTML, plServicesHTML, plRecapHTML][st - 1]()}
+      <div class="pl-nav">${st > 1 ? `<button type="button" class="btn btn-outline-dark" data-plstep="${st - 1}">← ${t('Retour')}</button>` : '<span></span>'}${st < 4 ? `<button type="button" class="btn btn-purple" data-plnext>${t(st === 3 ? 'Voir mon budget et mon planning' : 'Continuer')} →</button>` : ''}</div></div>
+      <aside class="pl-budget" id="plBudget"></aside></div>`;
+  plBudget();
+}
+function plIdeaHTML() {
+  const P = state.planner, d = state.plan.idea, opt = (v, l) => `<option value="${escapeHTML(v)}" ${d.event_type === v ? 'selected' : ''}>${escapeHTML(l)}</option>`;
+  return `<form class="pl-card" id="plIdea"><h3>💡 ${t('Votre idée')}</h3><p class="hint">${t('Quelques informations suffisent : elles servent à calculer les quantités et le budget.')}</p>
+    <div class="form-grid"><label>${t('Type d’événement')}<select name="event_type" required><option value="">${t('Choisir…')}</option>${P.event_types.map(e => opt(e.name, lang === 'ht' ? e.name_ht || e.name : e.name)).join('')}</select></label>
+    <label>${t('Nom de l’événement (facultatif)')}<input name="title" maxlength="140" value="${escapeHTML(d.title || '')}" placeholder="${t('Ex. : Mariage de Sarah et Marc')}"></label>
+    <label>${t('Date')}<input name="date" type="date" required min="${P.settings.first_date}" value="${escapeHTML(d.date || '')}"></label>
+    <label>${t('Heure de début')}<input name="time" type="time" required value="${escapeHTML(d.time || '16:00')}"></label>
+    <label>${t('Nombre d’invités')}<input name="guests" type="number" min="1" max="5000" required value="${escapeHTML(d.guests || 50)}"></label>
+    <label>${t('Durée (heures)')}<input name="hours" type="number" min="1" max="72" required value="${escapeHTML(d.hours || 5)}"></label>
+    <label>${t('Ville')}<input name="city" maxlength="120" required value="${escapeHTML(d.city || '')}" placeholder="${t('Ex. : Pétion-Ville')}"></label>
+    <label>${t('Budget visé (facultatif, HTG)')}<input name="target" type="number" min="0" step="1000" value="${escapeHTML(d.target || '')}" placeholder="${t('Ex. : 250000')}"></label></div>
+    <p class="pl-label">${t('Style et ambiance')}</p><div class="chips">${P.styles.map(s => `<button type="button" class="chip ${d.style === s.name ? 'on' : ''}" data-plstyle="${escapeHTML(s.name)}">${escapeHTML(lang === 'ht' ? s.name_ht || s.name : s.name)}</button>`).join('')}</div>
+    <label>${t('Couleurs souhaitées (facultatif)')}<input name="colors" maxlength="200" value="${escapeHTML(d.colors || '')}" placeholder="${t('Ex. : blanc, doré et vert sauge')}"></label>
+    <p class="hint">${t('Préparation minimale : {n} jours avant l’événement.', { n: P.settings.min_days })}</p></form>`;
+}
+function plTile(s, x) {
+  const v = state.plan.sel[x.id], on = !!v, single = s.mode === 'single';
+  return `<div class="pl-item ${on ? 'on' : ''}" data-plitem="${escapeHTML(x.id)}" role="button" tabindex="0" aria-pressed="${on}">
+    ${x.photo ? `<img class="pl-ph" src="/media/${escapeHTML(x.photo)}" alt="" loading="lazy">` : ''}<span class="pl-tick ${single ? 'radio' : ''}">${on ? '✓' : ''}</span>
+    <span class="pl-txt"><b>${escapeHTML(tr(x, 'name'))}</b>${tr(x, 'desc') ? `<small>${escapeHTML(tr(x, 'desc'))}</small>` : ''}<span class="pl-price" data-plprice="${escapeHTML(x.id)}">${plPriceText(x, v?.q)}</span>${x.stock !== undefined ? `<small class="muted">${t('Disponibles :')} ${x.stock}</small>` : ''}</span>
+    ${on && x.unit === 'unit' ? `<span class="pl-qty"><button type="button" data-plq="-1" aria-label="−">−</button><input type="number" min="1" max="${x.stock ?? 5000}" value="${v.q}" data-plqty="${escapeHTML(x.id)}" aria-label="${t('Quantité')}"><button type="button" data-plq="1" aria-label="+">+</button></span>` : ''}</div>`;
+}
+function plSectionHTML(s, open) {
+  const T = plTotals(), sub = T.bySec[s.id] || 0, n = s.items.filter(x => state.plan.sel[x.id]).length;
+  return `<section class="pl-sec ${open ? 'open' : ''} ${n ? 'chosen' : ''}" data-plsec="${escapeHTML(s.id)}"><button type="button" class="pl-sec-head" data-pltoggle="${escapeHTML(s.id)}"><span class="pl-ico">${escapeHTML(s.icon || '✨')}</span><span class="grow"><b>${escapeHTML(tr(s, 'name'))}</b>${s.essential ? `<em class="pl-ess">${t('Indispensable')}</em>` : ''}<small>${n ? t('{n} choix', { n }) : t(s.mode === 'single' ? 'Un seul choix' : 'Plusieurs choix possibles')}</small></span><span class="pl-sub" data-plsub="${escapeHTML(s.id)}">${sub ? money(sub) : n ? t('Inclus') : '—'}</span><span class="pl-chev">▾</span></button>
+    <div class="pl-sec-body">${tr(s, 'desc') ? `<p class="hint">${escapeHTML(tr(s, 'desc'))}</p>` : ''}<div class="pl-items">${s.items.map(x => plTile(s, x)).join('')}</div></div></section>`;
+}
+function plVenueHTML() {
+  const v = plSecs().filter(s => s.step === 'lieu');
+  return `<div class="pl-card"><h3>🏛️ ${t('Le lieu')}</h3><p class="hint">${t('Le lieu détermine la capacité, la décoration et la logistique. Vous pouvez aussi fournir votre propre lieu.')}</p>${v.map(s => plSectionHTML(s, true)).join('') || `<p class="muted">${t('Aucun lieu à proposer pour le moment.')}</p>`}
+    <label class="pl-addr">${t('Adresse ou quartier (facultatif)')}<input id="plAddr" maxlength="500" value="${escapeHTML(state.plan.idea.address || '')}" placeholder="${t('Rue, quartier, repère')}"></label></div>`;
+}
+function plServicesHTML() {
+  const list = plSecs().filter(s => s.step !== 'lieu'), open = state.plan.open || list[0]?.id;
+  return `<div class="pl-card"><h3>🧩 ${t('Les prestations')}</h3><p class="hint">${t('Ouvrez chaque rubrique et choisissez ce qu’il vous faut. Les quantités sont calculées pour {g} invités : ajustez-les librement.', { g: plCtx().guests })}</p>
+    <div class="pl-tools"><button type="button" class="btn btn-outline-dark" data-plall="1">${t('Tout ouvrir')}</button><button type="button" class="btn btn-outline-dark" data-plall="0">${t('Tout fermer')}</button></div>${list.map(s => plSectionHTML(s, state.plan.all || s.id === open)).join('')}</div>`;
+}
+// Vérification des éléments indispensables : rubriques essentielles choisies, chaises suffisantes…
+function plChecks() {
+  const T = plTotals(), out = [];
+  for (const s of plSecs().filter(s => s.essential)) {
+    const n = s.items.some(x => state.plan.sel[x.id]);
+    out.push({ ok: n, s, text: tr(s, 'name'), hint: n ? '' : t('Pas encore choisi') });
+  }
+  const chairs = T.lines.find(l => /chaise/i.test(l.x.name)); if (chairs && chairs.q < T.c.guests) out.push({ ok: false, text: t('Chaises'), hint: t('{q} chaises pour {g} invités', { q: chairs.q, g: T.c.guests }), s: chairs.s });
+  const gen = T.lines.some(l => /génératrice|generatrice/i.test(l.x.name)); if (!gen && T.lines.some(l => l.s.key === 'son' || l.s.key === 'animation')) out.push({ ok: false, warn: true, text: t('Électricité de secours'), hint: t('Conseillé : une génératrice en cas de coupure de courant.'), s: plSecs().find(s => s.key === 'son') });
+  if (T.c.guests >= 80 && !T.lines.some(l => /sécurité|securite/i.test(l.x.name))) out.push({ ok: false, warn: true, text: t('Sécurité'), hint: t('Conseillé au-delà de 80 invités.'), s: plSecs().find(s => s.key === 'personnel') });
+  return out;
+}
+function plTimeline() {
+  const d = state.plan.idea, ev = d.date ? new Date(d.date + 'T12:00:00') : null, T = plTotals(), chosen = new Set(T.lines.map(l => l.s.id)), has = k => T.lines.some(l => l.s.key === k);
+  const tasks = [{ days: 90, text: t('Fixer le budget et dresser la liste des invités') }];
+  for (const s of plSecs()) if (chosen.has(s.id) && tr(s, 'task')) tasks.push({ days: s.task_days || 30, text: tr(s, 'task'), icon: s.icon });
+  tasks.push({ days: 7, text: t('Confirmer le nombre final d’invités et régler le solde') }, { days: 2, text: t('Point final avec l’équipe : déroulé, horaires et contacts') });
+  if (has('decor') || has('materiel')) tasks.push({ days: 1, text: t('Livraison et installation de la décoration et du matériel'), icon: '🚚' });
+  tasks.push({ days: 0, text: t('Jour J : profitez, nous coordonnons !'), icon: '🎉' });
+  if (has('decor') || has('materiel')) tasks.push({ days: -1, text: t('Démontage et retour du matériel'), icon: '📦' });
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return tasks.sort((a, b) => b.days - a.days).map(x => { const at = ev ? new Date(ev.getTime() - x.days * 864e5) : null; return { ...x, at, late: at && at < today && x.days > 0 }; });
+}
+function plRecapHTML() {
+  const T = plTotals(), d = state.plan.idea, checks = plChecks(), max = Math.max(1, ...Object.values(T.bySec));
+  const fmt = dt => dt.toLocaleDateString(lang === 'ht' ? 'fr-HT' : 'fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+  const u = state.user || {};
+  return `<div class="pl-card"><h3>✅ ${t('Les indispensables')}</h3><ul class="pl-checks">${checks.map(c => `<li class="${c.ok ? 'ok' : c.warn ? 'warn' : 'ko'}"><span>${c.ok ? '✓' : c.warn ? '!' : '⚠'}</span><b>${escapeHTML(c.text)}</b>${c.hint ? `<small>${escapeHTML(c.hint)}</small>` : ''}${!c.ok && c.s ? `<button type="button" class="link" data-plgo="${escapeHTML(c.s.id)}">${t('Choisir')} →</button>` : ''}</li>`).join('')}</ul></div>
+    <div class="pl-card"><h3>📊 ${t('Répartition du budget')}</h3>${T.lines.length ? `<div class="pl-bars">${plSecs().filter(s => T.bySec[s.id]).sort((a, b) => T.bySec[b.id] - T.bySec[a.id]).map(s => `<div class="pl-bar"><span>${escapeHTML(s.icon)} ${escapeHTML(tr(s, 'name'))}</span><i style="width:${Math.round(T.bySec[s.id] / max * 100)}%"></i><b>${money(T.bySec[s.id])}</b><small>${Math.round(T.bySec[s.id] / Math.max(1, T.total) * 100)} %</small></div>`).join('')}</div>
+      <details class="pl-detail"><summary>${t('Voir le détail ligne par ligne')}</summary><ul class="sum-lines">${T.lines.map(l => `<li><span>${escapeHTML(tr(l.x, 'name'))}${l.x.unit === 'unit' ? ' × ' + l.q : ''}</span><b>${l.amount ? money(l.amount) : t('Inclus')}</b></li>`).join('')}</ul></details>` : `<p class="muted">${t('Aucun élément choisi pour l’instant.')}</p>`}</div>
+    <div class="pl-card"><h3>🗓️ ${t('Rétroplanning')}</h3>${d.date ? '' : `<p class="hint">${t('Indiquez la date à l’étape 1 pour voir les dates de chaque tâche.')}</p>`}<ol class="pl-time">${plTimeline().map(x => `<li class="${x.late ? 'late' : x.days === 0 ? 'day' : ''}"><span class="pl-when">${x.days > 0 ? t('J-{n}', { n: x.days }) : x.days === 0 ? t('Jour J') : t('J+{n}', { n: -x.days })}${x.at ? `<small>${x.late ? t('Dès maintenant') : fmt(x.at)}</small>` : ''}</span><span>${x.icon ? escapeHTML(x.icon) + ' ' : ''}${escapeHTML(x.text)}</span></li>`).join('')}</ol>
+      <div class="pl-tools"><button type="button" class="btn btn-outline-dark" id="plPrint">🖨️ ${t('Imprimer ou enregistrer en PDF')}</button><button type="button" class="btn btn-outline-dark" id="plWa">💬 ${t('Partager sur WhatsApp')}</button><button type="button" class="btn btn-outline-dark" id="plReset">↺ ${t('Recommencer')}</button></div></div>
+    <form class="pl-card pl-contact" id="plForm"><h3>📨 ${t('Envoyer mon plan à Magic Moments')}</h3><p class="hint">${t('Gratuit et sans engagement : nous vous rappelons avec le devis final, puis vous réservez avec un acompte.')}</p>
+      <div class="form-grid"><label>${t('Votre nom')}<input name="name" required maxlength="120" value="${escapeHTML(d.name || u.name || '')}"></label><label>${t('Téléphone / WhatsApp')}<input name="phone" type="tel" required placeholder="+509 ..." value="${escapeHTML(d.phone || u.phone || '')}"></label><label>${t('Courriel')}<input name="email" type="email" required maxlength="200" value="${escapeHTML(d.email || u.email || '')}"></label><label>${t('Inspiration (lien Pinterest, Instagram…)')}<input name="inspiration" maxlength="1000" value="${escapeHTML(d.inspiration || '')}"></label></div>
+      <label>${t('Précisions pour l’équipe (facultatif)')}<textarea name="notes" rows="3" maxlength="2000">${escapeHTML(d.notes || '')}</textarea></label>
+      <button type="submit" class="btn btn-purple" id="plSubmit">${t('Envoyer mon plan')} · ${money(T.total)}</button></form>`;
+}
+function plBudget() {
+  const box = $('#plBudget'); if (!box) return; const T = plTotals(), d = state.plan.idea, target = Number(d.target) || 0, P = PAY();
+  const pct = target ? Math.round(T.total / target * 100) : 0, cls = !target ? '' : pct <= 90 ? 'ok' : pct <= 100 ? 'warn' : 'over';
+  box.innerHTML = `<div class="plb-head" role="button" tabindex="0"><span>${t('Budget estimé')}</span><strong>${money(T.total)}</strong><small>${T.c.guests} ${t('invités')} · ${money(Math.round(T.total / T.c.guests))} ${t('/ invité')}</small></div>
+    ${target ? `<div class="plb-target ${cls}"><div class="plb-gauge"><i style="width:${Math.min(100, pct)}%"></i></div><small>${pct <= 100 ? t('{p} % du budget visé ({b}) · reste {r}', { p: pct, b: money(target), r: money(target - T.total) }) : t('Dépasse le budget visé de {r}', { r: money(T.total - target) })}</small></div>` : ''}
+    <ul class="plb-lines">${plSecs().filter(s => T.bySec[s.id] !== undefined).map(s => `<li><span>${escapeHTML(s.icon)} ${escapeHTML(tr(s, 'name'))}</span><b>${T.bySec[s.id] ? money(T.bySec[s.id]) : t('Inclus')}</b></li>`).join('') || `<li class="muted">${t('Vos choix apparaîtront ici.')}</li>`}</ul>
+    ${T.total ? `<div class="plb-foot">${T.rp ? `<p><span>${t('Marge pour imprévus ({p} %)', { p: T.rp })}</span><b>${money(T.reserve)}</b></p><p class="plb-adv"><span>${t('Budget conseillé')}</span><b>${money(T.total + T.reserve)}</b></p>` : ''}${P.deposit_enabled ? `<p><span>${t('Acompte à la réservation ({p} %)', { p: P.deposit_percent })}</span><b>${money(Math.ceil(T.total * P.deposit_percent / 100))}</b></p>` : ''}<small class="muted">${t('Estimation : le devis final est confirmé par notre équipe.')}</small></div>` : ''}`;
+}
+// Mise à jour légère (sans tout redessiner) quand une quantité ou l'idée change.
+function plRefresh() {
+  const T = plTotals(); savePlan(); plBudget();
+  for (const el of $$('[data-plsub]')) { const id = el.dataset.plsub, n = plSecs().find(s => s.id === id)?.items.some(x => state.plan.sel[x.id]); el.textContent = T.bySec[id] ? money(T.bySec[id]) : n ? t('Inclus') : '—'; }
+  for (const el of $$('[data-plprice]')) { const f = plItem(el.dataset.plprice); if (f) el.innerHTML = plPriceText(f.x, state.plan.sel[f.x.id]?.q); }
+  const sb = $('#plSubmit'); if (sb) sb.textContent = `${t('Envoyer mon plan')} · ${money(T.total)}`;
+}
+function plGo(step) {
+  if (step > 1 && state.plan.step === 1 && !plIdeaOk()) return;
+  state.plan.step = Math.max(1, Math.min(4, step)); savePlan(); renderPlanner(); $('#planificateur').scrollIntoView({ block: 'start' });
+}
+function plIdeaOk() {
+  const f = $('#plIdea'); if (!f) return true;
+  for (const el of f.querySelectorAll('input,select')) if (!el.checkValidity()) { el.reportValidity(); return false; }
+  return true;
+}
+// Recalcule les quantités suggérées (non modifiées par le client) quand le nombre d'invités change.
+function plAutoQty() { const c = plCtx(); for (const [id, v] of Object.entries(state.plan.sel)) { const f = plItem(id); if (f && v.auto && f.x.unit === 'unit') v.q = Math.min(plSuggest(f.x, c), f.x.stock ?? 5000); } }
+$('#plApp').addEventListener('click', e => {
+  const b = e.target.closest('[data-plstep],[data-plnext],[data-pltoggle],[data-plall],[data-plstyle],[data-plgo],[data-plq],[data-plitem],.plb-head,#plPrint,#plWa,#plReset'); if (!b) return;
+  if (b.dataset.plstep) return plGo(Number(b.dataset.plstep));
+  if (b.hasAttribute('data-plnext')) return plGo(state.plan.step + 1);
+  if (b.dataset.pltoggle) { const sec = b.closest('.pl-sec'), open = !sec.classList.contains('open'); sec.classList.toggle('open', open); state.plan.all = false; if (open) state.plan.open = b.dataset.pltoggle; savePlan(); return; }
+  if (b.dataset.plall) { state.plan.all = b.dataset.plall === '1'; $$('.pl-sec').forEach(s => s.classList.toggle('open', state.plan.all)); savePlan(); return; }
+  if (b.dataset.plstyle) { state.plan.idea.style = state.plan.idea.style === b.dataset.plstyle ? '' : b.dataset.plstyle; $$('[data-plstyle]').forEach(c => c.classList.toggle('on', c.dataset.plstyle === state.plan.idea.style)); savePlan(); return; }
+  if (b.dataset.plgo) { const s = plSecs().find(x => x.id === b.dataset.plgo); state.plan.open = s.id; state.plan.all = false; plGo(s.step === 'lieu' ? 2 : 3); requestAnimationFrame(() => document.querySelector(`[data-plsec="${CSS.escape(s.id)}"]`)?.scrollIntoView({ block: 'start' })); return; }
+  if (b.dataset.plq) { const inp = b.parentElement.querySelector('input'), id = inp.dataset.plqty, v = state.plan.sel[id], f = plItem(id); v.q = Math.max(1, Math.min(f.x.stock ?? 5000, v.q + Number(b.dataset.plq))); v.auto = false; inp.value = v.q; plRefresh(); return; }
+  if (b.dataset.plitem) {
+    if (e.target.closest('.pl-qty')) return;
+    const f = plItem(b.dataset.plitem); if (!f) return; const { s, x } = f, sel = state.plan.sel;
+    if (sel[x.id]) delete sel[x.id]; else { if (s.mode === 'single') for (const y of s.items) delete sel[y.id]; sel[x.id] = { q: Math.min(plSuggest(x), x.stock ?? 5000), auto: true }; }
+    savePlan(); const secEl = b.closest('.pl-sec'); secEl.outerHTML = plSectionHTML(s, true); plRefresh(); return;
+  }
+  if (b.classList.contains('plb-head')) { $('#plBudget').classList.toggle('expanded'); return; }
+  if (b.id === 'plPrint') { document.body.classList.add('printing-plan'); window.print(); setTimeout(() => document.body.classList.remove('printing-plan'), 500); return; }
+  if (b.id === 'plWa') { const T = plTotals(), d = state.plan.idea; const txt = [`🗓️ ${d.title || d.event_type || t('Mon événement')} — ${d.date || ''} · ${T.c.guests} ${t('invités')}`, ...plSecs().filter(s => T.bySec[s.id] !== undefined).map(s => `${s.icon} ${tr(s, 'name')} : ${T.bySec[s.id] ? money(T.bySec[s.id]) : t('Inclus')}`), `${t('Budget estimé')} : ${money(T.total)}`, location.origin + '/#planificateur'].join('\n'); window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener'); return; }
+  if (b.id === 'plReset') { if (!confirm(t('Effacer ce plan et recommencer ?'))) return; state.plan = { step: 1, idea: { time: '16:00', hours: 5, guests: 50 }, sel: {}, open: '' }; savePlan(); renderPlanner(); }
+});
+$('#plApp').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-plitem], .plb-head')) { e.preventDefault(); e.target.click(); } });
+$('#plApp').addEventListener('input', e => {
+  const el = e.target, d = state.plan.idea;
+  if (el.closest('#plIdea') && el.name) { d[el.name] = el.value; if (el.name === 'guests' || el.name === 'hours') plAutoQty(); plRefresh(); return; }
+  if (el.id === 'plAddr') { d.address = el.value; savePlan(); return; }
+  if (el.dataset.plqty) { const v = state.plan.sel[el.dataset.plqty], f = plItem(el.dataset.plqty); v.q = Math.max(1, Math.min(f.x.stock ?? 5000, Math.floor(Number(el.value) || 1))); v.auto = false; plRefresh(); return; }
+  if (el.closest('#plForm') && el.name) { d[el.name] = el.value; savePlan(); }
+});
+$('#plApp').addEventListener('submit', async e => {
+  if (e.target.id !== 'plForm') return; e.preventDefault(); const f = e.target, btn = $('#plSubmit'), d = state.plan.idea, T = plTotals();
+  if (!d.event_type || !d.date || !d.city) { toast(t('Complétez d’abord votre idée (type, date et ville).')); plGo(1); return; }
+  if (!T.lines.length) { toast(t('Choisissez au moins un élément pour votre événement.')); plGo(3); return; }
+  btn.disabled = true;
+  try {
+    const v = Object.fromEntries(new FormData(f));
+    const o = await post('/api/planner/request', { ...v, event_type: d.event_type, title: d.title || '', date: d.date, time: d.time, guests: Number(d.guests), hours: Number(d.hours), city: d.city, address: d.address || '', style: d.style || '', colors: d.colors || '', target_budget: Number(d.target) || 0, selections: T.lines.map(l => ({ item_id: l.x.id, quantity: l.q })), lang });
+    remember('order', o.id, o.pay_token); refreshOrders();
+    $('#plApp').innerHTML = `<div class="pl-card pl-done"><span>🎉</span><h3>${t('Plan envoyé !')}</h3><p>${t('Référence {r}. Nous étudions votre événement et vous envoyons le devis final très vite, par courriel et WhatsApp.', { r: `<b>${refOf('order', o)}</b>` })}</p><p class="hint">${t('Budget estimé : {m}', { m: money(o.total_htg) })}</p><div class="pl-tools"><a class="btn btn-purple" href="#espace" data-account>${t('Suivre ma commande')}</a><button type="button" class="btn btn-outline-dark" id="plNew">${t('Planifier un autre événement')}</button></div></div>`;
+    state.plan = { step: 1, idea: { time: '16:00', hours: 5, guests: 50 }, sel: {}, open: '' }; savePlan();
+    $('#plNew').onclick = () => renderPlanner();
+  } catch (err) { toast(err.message); } finally { btn.disabled = false; }
+});
